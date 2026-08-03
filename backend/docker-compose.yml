@@ -1,0 +1,412 @@
+name: gurukul
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: gurukul
+      POSTGRES_USER: gurukul
+      POSTGRES_PASSWORD: gurukul
+    ports:
+      - "5433:5432"
+    volumes:
+      - gurukul-postgres-data:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gurukul -d gurukul"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # identity-service's refresh tokens and hiring-service's job-listing cache
+  # are deliberately on SEPARATE Redis instances — a shared cache manager
+  # caused a real bug earlier this session (a Redis cache holding a generic
+  # type broke on cache-hit); giving each concern its own instance removes
+  # that class of cross-contamination entirely, not just the one bug found.
+  redis-identity:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis-cache:
+    image: redis:7-alpine
+    ports:
+      - "6381:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: apache/kafka:3.8.1
+    ports:
+      # Host 9093 -> container 9094 (the PLAINTEXT_HOST listener, advertised
+      # as localhost:9093). Container port 9092 is the PLAINTEXT listener
+      # advertised as kafka:9092, which only resolves inside this compose
+      # network — every service below correctly uses kafka:9092 for
+      # container-to-container traffic; this host mapping is only for
+      # tooling running on the host machine (e.g. local `mvn spring-boot:run`).
+      - "9093:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      CLUSTER_ID: "Z3VydWt1bC1rYWZrYS1jbHVzdGVy"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9201:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  # S3-compatible object storage for talent-service's candidate document
+  # uploads — real deployment swaps this for real AWS S3 via config only
+  # (OBJECT_STORAGE_ENDPOINT), no code change.
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9010:9000"
+      - "9001:9001"
+    volumes:
+      - gurukul-minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Creates talent-service's bucket once on startup — MinIO doesn't
+  # auto-create buckets, unlike real S3 with a pre-provisioned one.
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin &&
+      mc mb --ignore-existing local/gurukul-documents
+      "
+
+  # SMTP catcher for comms-service's local-dev email sending — nothing sent
+  # here reaches a real inbox; view what "sent" at http://localhost:8025.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8025/api/v1/info || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  identity-service:
+    build:
+      context: .
+      dockerfile: identity-service/Dockerfile
+    ports:
+      - "8081:8081"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: identity_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      REDIS_HOST: redis-identity
+      REDIS_PORT: 6379
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      OAUTH2_REDIRECT_URI: http://localhost:3000/oauth2/callback
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-identity:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8081/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  core-service:
+    build:
+      context: .
+      dockerfile: core-service/Dockerfile
+    ports:
+      - "8082:8082"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: core_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8082/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  talent-service:
+    build:
+      context: .
+      dockerfile: talent-service/Dockerfile
+    ports:
+      - "8084:8084"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: talent_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      INTERNAL_API_KEY: local-dev-shared-internal-key-change-in-every-real-environment
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OBJECT_STORAGE_ENDPOINT: http://minio:9000
+      OBJECT_STORAGE_ACCESS_KEY: minioadmin
+      OBJECT_STORAGE_SECRET_KEY: minioadmin
+      OBJECT_STORAGE_BUCKET: gurukul-documents
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8084/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  hiring-service:
+    build:
+      context: .
+      dockerfile: hiring-service/Dockerfile
+    ports:
+      - "8083:8083"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: hiring_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      REDIS_HOST: redis-cache
+      REDIS_PORT: 6379
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      INTERNAL_API_KEY: local-dev-shared-internal-key-change-in-every-real-environment
+      CORE_SERVICE_URL: http://core-service:8082
+      TALENT_SERVICE_URL: http://talent-service:8084
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      core-service:
+        condition: service_healthy
+      talent-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  search-service:
+    build:
+      context: .
+      dockerfile: search-service/Dockerfile
+    ports:
+      - "8085:8085"
+    environment:
+      ELASTICSEARCH_URIS: http://elasticsearch:9200
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      INTERNAL_API_KEY: local-dev-shared-internal-key-change-in-every-real-environment
+      TALENT_SERVICE_URL: http://talent-service:8084
+      HIRING_SERVICE_URL: http://hiring-service:8083
+      # No real OpenAI key in this environment — the matching pipeline's own
+      # EmbeddingClient degrades gracefully to rule-score-only when this is
+      # blank (see com.gurukul.search.matching.embedding.OpenAiEmbeddingClient).
+      # Set a real key here (or override at `docker-compose up` time) to
+      # actually exercise the embedding half of the hybrid score.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      talent-service:
+        condition: service_healthy
+      hiring-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8085/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  comms-service:
+    build:
+      context: .
+      dockerfile: comms-service/Dockerfile
+    ports:
+      - "8086:8086"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: comms_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MAILPIT_HOST: mailpit
+      MAILPIT_SMTP_PORT: 1025
+      # "local" (default) sends email via Mailpit and logs SMS; "aws" sends
+      # real email/SMS via SES v2 / SNS but needs real AWS credentials this
+      # environment doesn't have — see com.gurukul.comms.sender.*.
+      NOTIFICATIONS_PROVIDER: local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8086/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  verification-service:
+    build:
+      context: .
+      dockerfile: verification-service/Dockerfile
+    ports:
+      - "8087:8087"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: verification_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8087/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  billing-service:
+    build:
+      context: .
+      dockerfile: billing-service/Dockerfile
+    ports:
+      - "8088:8088"
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: billing_db
+      DB_USER: gurukul
+      DB_PASSWORD: gurukul
+      JWT_SECRET: local-dev-shared-jwt-secret-change-in-every-real-environment-0123456789
+      INTERNAL_API_KEY: local-dev-shared-internal-key-change-in-every-real-environment
+      # No real Razorpay account in this environment — see the long comment
+      # in billing-service/src/main/resources/application.yml for how to
+      # supply real TEST-mode keys (override these at `docker-compose up`
+      # time from your host shell; the app.yml placeholders below let it
+      # boot and be unit-tested without them).
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-rzp_test_placeholder}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-placeholder-secret}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-placeholder-webhook-secret}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8088/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      core-service:
+        condition: service_healthy
+      hiring-service:
+        condition: service_healthy
+      talent-service:
+        condition: service_healthy
+      search-service:
+        condition: service_healthy
+      verification-service:
+        condition: service_healthy
+      billing-service:
+        condition: service_healthy
+
+volumes:
+  gurukul-postgres-data:
+  gurukul-minio-data:

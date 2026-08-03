@@ -1,0 +1,61 @@
+spring:
+  application:
+    name: search-service
+
+  data:
+    elasticsearch:
+      repositories:
+        enabled: true
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://localhost:9201}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9093}
+    consumer:
+      group-id: search-indexer
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: "com.gurukul.common.event"
+
+server:
+  port: ${SERVER_PORT:8085}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operationsSorter: method
+
+gurukul:
+  internal-api-key: ${INTERNAL_API_KEY:change-this-shared-secret-in-every-real-environment}
+  services:
+    talent-service:
+      base-url: ${TALENT_SERVICE_URL:http://localhost:8084}
+    hiring-service:
+      base-url: ${HIRING_SERVICE_URL:http://localhost:8083}
+  matching:
+    rule-weight: ${MATCHING_RULE_WEIGHT:0.4}
+    embedding-weight: ${MATCHING_EMBEDDING_WEIGHT:0.6}
+    openai:
+      api-key: ${OPENAI_API_KEY:}
+      embedding-model: ${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{correlationId}] %-5level %logger{36} - %msg%n"
+  level:
+    com.gurukul: INFO

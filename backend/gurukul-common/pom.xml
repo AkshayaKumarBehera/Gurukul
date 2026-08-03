@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.gurukul</groupId>
+    <artifactId>gurukul-backend</artifactId>
+    <version>0.1.0</version>
+    <relativePath>..</relativePath>
+  </parent>
+
+  <artifactId>gurukul-common</artifactId>
+  <packaging>jar</packaging>
+  <name>gurukul-common</name>
+  <description>
+    Shared library, not a deployable service: response/error envelopes, base
+    entity, exceptions, request-correlation logging, Kafka event contracts,
+    and stateless JWT validation (UserPrincipal + JwtValidationFilter) used
+    by every service. Deliberately NOT the token-issuing side (that stays
+    identity-service-only) — see security/JwtValidationFilter's Javadoc.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <!-- optional: only BaseEntity needs JPA annotations, and only services with
+         their own Postgres database use it (search-service doesn't — its one
+         "entity" is a plain Elasticsearch document, not a BaseEntity subclass).
+         Non-optional here would put spring-data-jpa's autoconfiguration on
+         every consumer's classpath transitively, which tries to build a
+         DataSource even for services with no spring.datasource.* configured
+         at all and fails hard at startup — every service that DOES need JPA
+         already declares spring-boot-starter-data-jpa itself, so this costs
+         them nothing. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-jpa</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-api</artifactId>
+      <version>${jjwt.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-impl</artifactId>
+      <version>${jjwt.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.jsonwebtoken</groupId>
+      <artifactId>jjwt-jackson</artifactId>
+      <version>${jjwt.version}</version>
+      <scope>runtime</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

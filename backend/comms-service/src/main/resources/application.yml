@@ -1,0 +1,84 @@
+spring:
+  application:
+    name: comms-service
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:comms_db}
+    username: ${DB_USER:gurukul}
+    password: ${DB_PASSWORD:gurukul}
+    hikari:
+      maximum-pool-size: 10
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc.time_zone: UTC
+        format_sql: true
+    show-sql: false
+
+  flyway:
+    enabled: true
+    schemas: comms,public
+    default-schema: public
+    baseline-on-migrate: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9093}
+    # No producer block: comms-service only ever consumes events, it never
+    # publishes any of its own.
+    consumer:
+      group-id: comms-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: "com.gurukul.common.event"
+
+  # Local-dev default: real SMTP to a Mailpit catcher container (added to
+  # docker-compose by the orchestrator). Mailpit's default SMTP port is 1025;
+  # its web UI (to see what was "sent") is on 8025.
+  mail:
+    host: ${MAILPIT_HOST:localhost}
+    port: ${MAILPIT_SMTP_PORT:1025}
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+
+server:
+  port: ${SERVER_PORT:8086}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+gurukul:
+  jwt:
+    secret: ${JWT_SECRET:change-this-to-a-long-random-secret-in-every-real-environment-0123456789}
+  notifications:
+    # "local" (default) sends email via Mailpit SMTP and logs SMS; "aws" sends
+    # real email/SMS via SES v2 / SNS — see AwsNotificationSender /
+    # LocalDevNotificationSender.
+    provider: ${NOTIFICATIONS_PROVIDER:local}
+    aws:
+      from-address: ${NOTIFICATIONS_AWS_FROM_ADDRESS:no-reply@gurukul.example.com}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{correlationId}] %-5level %logger{36} - %msg%n"
+  level:
+    com.gurukul: INFO
+    org.springframework.security: INFO

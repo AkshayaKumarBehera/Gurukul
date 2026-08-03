@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and fill in after building+pushing images to the
+# ECR repos this same config creates (chicken-and-egg: apply once to create
+# the ECR repos, docker push, then set this and apply again).
+
+name_prefix = "gurukul-dev"
+aws_region  = "ap-south-1"
+
+service_images = {
+  "identity-service" = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gurukul-dev/identity-service:latest"
+  "core-service"     = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gurukul-dev/core-service:latest"
+  "hiring-service"   = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gurukul-dev/hiring-service:latest"
+  "talent-service"   = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gurukul-dev/talent-service:latest"
+  "search-service"   = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/gurukul-dev/search-service:latest"
+}

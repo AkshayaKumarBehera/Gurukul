@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.gurukul</groupId>
+    <artifactId>gurukul-backend</artifactId>
+    <version>0.1.0</version>
+    <relativePath>..</relativePath>
+  </parent>
+
+  <artifactId>comms-service</artifactId>
+  <packaging>jar</packaging>
+  <name>comms-service</name>
+  <description>
+    Notification fan-out — the real extraction of hiring-service's
+    NotificationLogConsumer stand-in. Owns the comms database exclusively
+    (an append-only notification_log audit table, no other state). Never
+    publishes any event of its own; only ever consumes
+    hiring.application-status-changed, hiring.interview-scheduled, and
+    verification.document-verification-completed to send email/SMS and
+    record the outcome. Has no REST controllers — this is a pure background
+    Kafka consumer, not a user-facing API.
+  </description>
+
+  <properties>
+    <awssdk.version>2.29.52</awssdk.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.gurukul</groupId>
+      <artifactId>gurukul-common</artifactId>
+    </dependency>
+
+    <!-- No spring-boot-starter-web declared directly: this service has no REST
+         controllers of its own. gurukul-common already declares
+         spring-boot-starter-web as a NON-optional dependency (see its pom.xml),
+         so the embedded servlet container + DispatcherServlet that Actuator's
+         HTTP health endpoint needs (WebMvcEndpointHandlerMapping requires
+         spring-webmvc, which only spring-boot-starter-web/webflux provide) is
+         already on the classpath transitively. Confirmed by reading
+         gurukul-common/pom.xml rather than assumed. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-jpa</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-database-postgresql</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.kafka</groupId>
+      <artifactId>spring-kafka</artifactId>
+    </dependency>
+
+    <!-- Local-dev sender's SMTP client, talking to a Mailpit catcher container
+         (added to docker-compose by the orchestrator, not here) — see
+         LocalDevNotificationSender. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-mail</artifactId>
+    </dependency>
+
+    <!-- Real-cloud sending path (opt-in via gurukul.notifications.provider=aws) —
+         see AwsNotificationSender. Not exercised live in this sandbox: no real
+         AWS credentials here, same posture already established elsewhere in
+         this project for AWS/OpenAI/Razorpay integrations. Version pinned to
+         match talent-service's existing awssdk.version for consistency. -->
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>sesv2</artifactId>
+      <version>${awssdk.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>sns</artifactId>
+      <version>${awssdk.version}</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.projectlombok</groupId>
+      <artifactId>lombok</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>comms-service</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>
+              <groupId>org.projectlombok</groupId>
+              <artifactId>lombok</artifactId>
+            </exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

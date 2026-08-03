@@ -1,0 +1,23 @@
+# Maven build output
+target/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+
+# Local env overrides
+.env
+.env.local
+
+# Terraform has its own .gitignore in terraform/ (state, .terraform/, tfvars)
