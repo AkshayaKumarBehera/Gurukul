@@ -1,36 +1,41 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Gurukul
 
-## Getting Started
+A full-stack recruitment platform for education-sector hiring (colleges, engineering, medical/nursing) — job search and applications for candidates, an ATS pipeline for institutions, and platform administration.
 
-First, run the development server:
+## Structure
+
+This is a monorepo:
+
+- **Frontend** (repo root) — Next.js 16 (App Router), TypeScript, Redux Toolkit, React Query, shadcn/ui on Base UI, Tailwind v4. Four role-based portals:
+  - **Candidate** (`/dashboard`, `/jobs`, `/applications`, ...) — job search, applications, profile, resume/document upload.
+  - **Employer** (`/employer`) — institution-level oversight: requisitions, subscription/billing.
+  - **Recruiter** (`/recruiter`) — day-to-day ATS pipeline: candidate status, interview scheduling, bulk actions.
+  - **Admin** (`/admin`) — platform-wide oversight: institutions, users, document verification queue.
+- **Backend** (`backend/`) — multi-module Maven reactor, 8 independently-deployable Spring Boot microservices behind an nginx gateway:
+  - `identity-service` — auth, JWT issuance, OAuth2, roles.
+  - `core-service` — institutions, campuses.
+  - `hiring-service` — the ATS core: requisitions, applications, interviews, state machines.
+  - `talent-service` — candidate profiles, education, credentials, document uploads (S3/MinIO + Apache Tika text extraction).
+  - `search-service` — Elasticsearch job search + rule/embedding hybrid resume matching.
+  - `comms-service` — email/SMS notifications (AWS SES/SNS in production, Mailpit locally).
+  - `verification-service` — manual-assisted document verification workflow.
+  - `billing-service` — subscription plans and Razorpay payments.
+  - `gurukul-common` — shared library (JWT validation, event contracts, base entities).
+
+Cross-service coordination uses Kafka events for async/eventual-consistency flows and short-timeout synchronous HTTP for read-time enrichment, gated by a shared internal API key on `/internal/**` endpoints (never routed through the public gateway).
+
+## Running locally
 
 ```bash
+# Backend — full stack via Docker Compose (Postgres, Redis, Kafka, Elasticsearch, MinIO, Mailpit, all 8 services + gateway)
+cd backend
+docker compose up -d --build
+
+# Frontend
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The frontend talks to the backend through the gateway at `http://localhost:8080/api/v1` (see `.env.local`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+See `backend/terraform/README.md` for infrastructure details.
