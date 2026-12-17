@@ -39,3 +39,11 @@ npm run dev
 The frontend talks to the backend through the gateway at `http://localhost:8080/api/v1` (see `.env.local`).
 
 See `backend/terraform/README.md` for infrastructure details.
+
+## Author
+
+**Akshaya Kumar Behera**, Agentic Commerce & AI/ML Architect. [GitHub](https://github.com/AkshayaKumarBehera) · [LinkedIn](https://www.linkedin.com/in/akshaya-kumar-behera/)
+
+## License
+
+Released under the [MIT License](LICENSE).
